@@ -1,1 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ResilientMesh | Disaster Communication Simulator</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="pulse-dot"></span>
+      <h1>ResilientMesh <span>DTN &amp; Emergency Network Simulator</span></h1>
+    </div>
+    <div class="scenario-controls">
+      <label for="scenarioSelect">Disaster Preset:</label>
+      <select id="scenarioSelect"></select>
+      <button id="resetBtn" class="btn secondary">Reset Map</button>
+    </div>
+  </header>
 
+  <main class="workspace">
+    <!-- Left Panel: Controls & Message Dispatch -->
+    <aside class="panel left-panel">
+      <section class="card">
+        <h2>1. Dispatch Emergency Packet</h2>
+        <label>Origin Node</label>
+        <select id="sourceNodeSelect"></select>
+
+        <label>Priority Level</label>
+        <select id="prioritySelect">
+          <option value="SOS">SOS (Critical - Preempts Queue)</option>
+          <option value="INFO">INFO (Routine Status Check-in)</option>
+        </select>
+
+        <label>Message Payload</label>
+        <input type="text" id="payloadInput" value="SOS: Need medical evacuation at Sector 4" />
+
+        <button id="sendPacketBtn" class="btn primary full">Transmit Packet</button>
+        <button id="stepBtn" class="btn secondary full">Advance Simulation Tick</button>
+      </section>
+
+      <section class="card">
+        <h2>2. Selected Node Inspector</h2>
+        <div id="nodeInspector" class="inspector-box">
+          Click any node on the map to inspect or toggle failure. Drag nodes (like the Rescue Van) to simulate movement.
+        </div>
+        <button id="toggleNodeBtn" class="btn danger full" disabled>Toggle Online / Offline</button>
+      </section>
+
+      <section class="card">
+        <h2>3. Deploy New Node</h2>
+        <div class="row">
+          <select id="newNodeType">
+            <option value="phone">Phone (BLE Relay)</option>
+            <option value="mule">Rescue Van (Data Mule)</option>
+            <option value="tower">Cell Tower (Gateway)</option>
+          </select>
+          <button id="addNodeModeBtn" class="btn secondary">Click Map to Place</button>
+        </div>
+      </section>
+    </aside>
+
+    <!-- Center Panel: Interactive Topology Canvas -->
+    <section class="canvas-wrapper">
+      <div class="legend">
+        <span><i class="dot tower"></i> Cell Tower (Gateway)</span>
+        <span><i class="dot phone"></i> Citizen Phone</span>
+        <span><i class="dot mule"></i> Rescue Van (AirTag Mule)</span>
+        <span><i class="dot queued"></i> Holding Queued SOS</span>
+        <span><i class="dot offline"></i> Offline / Dead</span>
+      </div>
+      <canvas id="networkCanvas" width="760" height="520"></canvas>
+      <div id="toastBanner" class="toast hidden"></div>
+    </section>
+
+    <!-- Right Panel: Metrics & Routing Explainability -->
+    <aside class="panel right-panel">
+      <section class="card">
+        <h2>Live Network Telemetry</h2>
+        <div class="metrics-grid">
+          <div class="metric">
+            <span class="val" id="mDeliveryRate">0%</span>
+            <span class="lbl">Delivery Rate</span>
+          </div>
+          <div class="metric">
+            <span class="val" id="mAvgLatency">0 ms</span>
+            <span class="lbl">Avg Latency</span>
+          </div>
+          <div class="metric">
+            <span class="val warn" id="mQueued">0</span>
+            <span class="lbl">Queued (DTN)</span>
+          </div>
+          <div class="metric">
+            <span class="val danger" id="mDisconnected">0</span>
+            <span class="lbl">Isolated Nodes</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card log-card">
+        <h2>Routing Decision Explainability</h2>
+        <div id="logsContainer" class="logs-list"></div>
+      </section>
+    </aside>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
