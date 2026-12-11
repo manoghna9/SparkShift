@@ -23,9 +23,25 @@
     <!-- Left Panel: Controls & Message Dispatch -->
     <aside class="panel left-panel">
       <section class="card">
-        <h2>1. Dispatch Emergency Packet</h2>
-        <label>Origin Node</label>
+        <h2>1. Dispatch Message / Alert</h2>
+        <label>Origin Node (Phone, Van, or Tower)</label>
         <select id="sourceNodeSelect"></select>
+
+        <label>Destination / Routing Mode</label>
+        <select id="targetNodeSelect"></select>
+
+        <label>Priority Level</label>
+        <select id="prioritySelect">
+          <option value="SOS">SOS (Critical - Preempts Queue)</option>
+          <option value="INFO">INFO (Routine Advisory / Check-in)</option>
+        </select>
+
+        <label>Message Payload</label>
+        <input type="text" id="payloadInput" value="SOS: Need medical evacuation at Sector 4" />
+
+        <button id="sendPacketBtn" class="btn primary full">Transmit Packet</button>
+        <button id="stepBtn" class="btn secondary full">Advance Simulation Tick</button>
+      </section>
 
         <label>Priority Level</label>
         <select id="prioritySelect">
