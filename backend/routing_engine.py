@@ -6,10 +6,9 @@ from .schemas import NodeModel, PacketModel, RoutingLogModel
 
 class RoutingEngine:
     """
-    Hybrid Mesh + Delay-Tolerant Networking (DTN) Routing Engine.
-    - Uses NetworkX shortest-path routing when a live path to a Tower exists.
-    - Falls back to AirTag-style Store-and-Forward (Data Mule carry-and-forward)
-      when disasters isolate nodes from internet gateways.
+    Bidirectional Mesh + Delay-Tolerant Networking (DTN) Routing Engine.
+    - Supports Uplink (Phone -> Any Active Tower) and Downlink/Broadcast (Tower -> Target Phone).
+    - Falls back to AirTag-style Store-and-Forward via mobile Data Mules across dead zones.
     """
 
     def build_topology(self, nodes: List[NodeModel]) -> Tuple[nx.Graph, List[dict]]:
@@ -30,7 +29,6 @@ class RoutingEngine:
                 if dist <= effective_range:
                     latency_ms = max(5, int(dist * 0.25))
                     loss_pct = round(min(30.0, (dist / effective_range) * 12.0), 1)
-                    # Weight favors low latency and penalizes critically low battery relays
                     min_bat = min(u.battery, v.battery)
                     battery_penalty = 50 if min_bat <= 10 else (100 - min_bat) * 0.15
                     weight = latency_ms + battery_penalty
@@ -56,11 +54,10 @@ class RoutingEngine:
     def step_simulation(
         self, nodes: List[NodeModel], packets: List[PacketModel]
     ) -> Tuple[List[NodeModel], List[PacketModel], List[RoutingLogModel], List[dict]]:
-        G, links = self.build_topology(nodes)
+        G, _ = self.build_topology(nodes)
         node_map: Dict[int, NodeModel] = {n.id: n for n in nodes}
         logs: List[RoutingLogModel] = []
 
-        # Track queued packets per node to enforce buffer capacity
         queue_counts: Dict[int, int] = {n.id: 0 for n in nodes}
         for p in packets:
             if p.status == "queued" and p.current_node_id in queue_counts:
@@ -70,7 +67,6 @@ class RoutingEngine:
             n.id for n in nodes if n.type == "tower" and n.status == "active" and n.battery > 0
         ]
 
-        # Priority scheduling: SOS packets are routed before INFO packets
         priority_rank = {"SOS": 0, "INFO": 1}
         queued_packets = sorted(
             [p for p in packets if p.status == "queued"],
@@ -93,25 +89,48 @@ class RoutingEngine:
                 )
                 continue
 
-            # 2. Already sitting on an active tower
-            if curr.type == "tower":
+            # Resolve valid destination IDs (specific target phone OR any active tower)
+            if pkt.target_id is not None:
+                target_node = node_map.get(pkt.target_id)
+                if not target_node:
+                    pkt.status = "dropped"
+                    logs.append(
+                        RoutingLogModel(
+                            packet_id=pkt.id,
+                            decision_type="DROPPED",
+                            explanation=f"Packet #{pkt.id} dropped: target node #{pkt.target_id} does not exist.",
+                        )
+                    )
+                    continue
+                destinations = (
+                    [pkt.target_id]
+                    if (target_node.status == "active" and target_node.battery > 0)
+                    else []
+                )
+                dest_desc = f"'{target_node.label}'"
+            else:
+                destinations = active_towers
+                dest_desc = "any active tower"
+
+            # 2. Already sitting on a valid destination
+            if curr.id in destinations:
                 pkt.status = "delivered"
                 queue_counts[curr.id] = max(0, queue_counts[curr.id] - 1)
                 logs.append(
                     RoutingLogModel(
                         packet_id=pkt.id,
                         decision_type="DELIVERED",
-                        explanation=f"Packet #{pkt.id} ({pkt.priority}) reached gateway '{curr.label}'.",
+                        explanation=f"Packet #{pkt.id} ({pkt.priority}) delivered at '{curr.label}'.",
                     )
                 )
                 continue
 
-            # 3. Attempt direct mesh routing to nearest active tower
+            # 3. Attempt direct mesh routing to destination(s)
             best_path = None
             best_weight = float("inf")
-            for tower_id in active_towers:
-                if curr.id in G and tower_id in G and nx.has_path(G, curr.id, tower_id):
-                    path = nx.shortest_path(G, curr.id, tower_id, weight="weight")
+            for dest_id in destinations:
+                if curr.id in G and dest_id in G and nx.has_path(G, curr.id, dest_id):
+                    path = nx.shortest_path(G, curr.id, dest_id, weight="weight")
                     path_weight = sum(
                         G[path[k]][path[k + 1]]["weight"] for k in range(len(path) - 1)
                     )
@@ -124,7 +143,6 @@ class RoutingEngine:
                 added_latency = sum(
                     G[best_path[k]][best_path[k + 1]]["latency_ms"] for k in range(hops)
                 )
-                # Deduct 1% battery per transmission hop (towers have grid backup)
                 for hop_node_id in best_path[:-1]:
                     hop_node = node_map[hop_node_id]
                     if hop_node.type != "tower":
@@ -151,8 +169,7 @@ class RoutingEngine:
                 )
                 continue
 
-            # 4. No path to any tower -> AirTag DTN Store-and-Forward fallback
-            # Check if a mobile Data Mule is within range to carry the packet
+            # 4. No path -> AirTag DTN Store-and-Forward via mobile Data Mule
             mule_transferred = False
             if curr.id in G and curr.type != "mule":
                 neighbor_mules = [
@@ -164,9 +181,10 @@ class RoutingEngine:
                 if neighbor_mules:
                     mule = neighbor_mules[0]
                     hop_lat = G[curr.id][mule.id]["latency_ms"]
-                    curr.battery = max(0, curr.battery - 1)
-                    if curr.battery == 0:
-                        curr.status = "offline"
+                    if curr.type != "tower":
+                        curr.battery = max(0, curr.battery - 1)
+                        if curr.battery == 0:
+                            curr.status = "offline"
 
                     queue_counts[curr.id] = max(0, queue_counts[curr.id] - 1)
                     queue_counts[mule.id] += 1
@@ -180,8 +198,8 @@ class RoutingEngine:
                             packet_id=pkt.id,
                             decision_type="RELAYED",
                             explanation=(
-                                f"All towers unreachable from '{curr.label}'. AirTag DTN relayed "
-                                f"{pkt.priority} Packet #{pkt.id} onto mobile '{mule.label}' for carry-and-forward."
+                                f"Destination {dest_desc} unreachable from '{curr.label}'. "
+                                f"AirTag DTN loaded Packet #{pkt.id} onto '{mule.label}' for carry-and-forward."
                             ),
                         )
                     )
@@ -192,14 +210,13 @@ class RoutingEngine:
                         packet_id=pkt.id,
                         decision_type="QUEUED",
                         explanation=(
-                            f"Network partitioned: Packet #{pkt.id} ({pkt.priority}) held in '{curr.label}' "
-                            f"buffer ({queue_counts[curr.id]}/{curr.buffer_capacity}). Waiting for mobile relay or tower."
+                            f"Partitioned from {dest_desc}: Packet #{pkt.id} ({pkt.priority}) held in "
+                            f"'{curr.label}' buffer ({queue_counts[curr.id]}/{curr.buffer_capacity})."
                         ),
                     )
                 )
 
-        # Refresh queue counts on nodes and rebuild links in case battery hit 0
-        final_G, final_links = self.build_topology(nodes)
+        _, final_links = self.build_topology(nodes)
         for n in nodes:
             n.queue_count = sum(
                 1 for p in packets if p.status == "queued" and p.current_node_id == n.id
