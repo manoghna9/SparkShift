@@ -1,6 +1,7 @@
 import math
 import networkx as nx
 from typing import Dict, List, Tuple
+from .location import px_to_m
 from .schemas import NodeModel, PacketModel, RoutingLogModel
 
 
@@ -11,6 +12,13 @@ class RoutingEngine:
     - Falls back to AirTag-style Store-and-Forward (Data Mule carry-and-forward)
       when disasters isolate nodes from internet gateways.
     """
+
+    @staticmethod
+    def _origin_note(pkt: PacketModel) -> str:
+        """Tell the receiving side where the sender was when the packet was sent."""
+        if not pkt.origin_desc:
+            return ""
+        return f" Sender location: {pkt.origin_desc}."
 
     def build_topology(self, nodes: List[NodeModel]) -> Tuple[nx.Graph, List[dict]]:
         G = nx.Graph()
@@ -48,6 +56,7 @@ class RoutingEngine:
                             "target": v.id,
                             "latency_ms": latency_ms,
                             "packet_loss": loss_pct,
+                            "distance_m": px_to_m(dist),
                         }
                     )
 
@@ -101,7 +110,10 @@ class RoutingEngine:
                     RoutingLogModel(
                         packet_id=pkt.id,
                         decision_type="DELIVERED",
-                        explanation=f"Packet #{pkt.id} ({pkt.priority}) reached gateway '{curr.label}'.",
+                        explanation=(
+                            f"Packet #{pkt.id} ({pkt.priority}) reached gateway '{curr.label}'."
+                            + self._origin_note(pkt)
+                        ),
                     )
                 )
                 continue
@@ -146,6 +158,7 @@ class RoutingEngine:
                         explanation=(
                             f"Packet #{pkt.id} ({pkt.priority}) delivered in {hops} hop(s) "
                             f"({added_latency}ms) via [{route_str}]."
+                            + self._origin_note(pkt)
                         ),
                     )
                 )

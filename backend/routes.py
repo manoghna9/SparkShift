@@ -1,6 +1,7 @@
 import networkx as nx
 from fastapi import APIRouter, HTTPException
 from . import database as db
+from .location import describe_location
 from .routing_engine import RoutingEngine
 from .schemas import (
     NodeCreateRequest,
@@ -152,9 +153,20 @@ def send_packet(req: PacketCreateRequest):
         1 for p in existing_packets if p.status == "queued" and p.current_node_id == source.id
     )
 
+    # Snapshot where the sender is right now, relative to known landmarks,
+    # so rescuers can find them even if the device later moves or dies.
+    origin = {
+        "origin_x": source.x,
+        "origin_y": source.y,
+        "origin_desc": describe_location(
+            source.x, source.y, db.get_nodes(req.scenario_id), exclude_id=source.id
+        ),
+    }
+
     if current_queue >= source.buffer_capacity:
         pkt = db.insert_packet(
-            req.scenario_id, req.source_id, req.priority, req.payload, status="dropped"
+            req.scenario_id, req.source_id, req.priority, req.payload, status="dropped",
+            **origin,
         )
         drop_log = RoutingLogModel(
             packet_id=pkt.id,
@@ -167,7 +179,9 @@ def send_packet(req: PacketCreateRequest):
         db.persist_simulation_step(req.scenario_id, [], [], [drop_log])
         return _build_state_response(req.scenario_id)
 
-    db.insert_packet(req.scenario_id, req.source_id, req.priority, req.payload, status="queued")
+    db.insert_packet(
+        req.scenario_id, req.source_id, req.priority, req.payload, status="queued", **origin
+    )
     return _run_and_persist_step(req.scenario_id)
 
 

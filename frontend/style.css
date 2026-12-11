@@ -167,6 +167,12 @@ canvas:active { cursor: grabbing; }
 .log-item.RELAYED { border-left-color: var(--mule); }
 .log-item.DROPPED { border-left-color: var(--danger); }
 
+.log-location {
+  margin-top: 4px;
+  color: #fca5a5;
+  font-weight: 600;
+}
+
 .log-meta { font-size: 0.72rem; color: var(--muted); margin-bottom: 3px; font-weight: 600; }
 
 .toast {

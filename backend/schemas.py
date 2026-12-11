@@ -58,6 +58,11 @@ class PacketModel(BaseModel):
     status: PacketStatus
     hops: int = 0
     latency_ms: int = 0
+    # Where the packet was sent from (snapshot at send time) and a
+    # landmark-relative description of that spot, for rescuers.
+    origin_x: Optional[float] = None
+    origin_y: Optional[float] = None
+    origin_desc: Optional[str] = None
 
 
 class RoutingLogModel(BaseModel):

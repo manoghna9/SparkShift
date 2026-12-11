@@ -64,6 +64,12 @@ def init_db() -> None:
         );
         """
     )
+    # Migration: databases created before the relative-location feature
+    # lack the origin columns. Add them in place so existing sim.db files work.
+    packet_cols = {r["name"] for r in cur.execute("PRAGMA table_info(packets)").fetchall()}
+    for col, col_type in (("origin_x", "REAL"), ("origin_y", "REAL"), ("origin_desc", "TEXT")):
+        if col not in packet_cols:
+            cur.execute(f"ALTER TABLE packets ADD COLUMN {col} {col_type}")
     conn.commit()
     conn.close()
 
@@ -256,15 +262,20 @@ def insert_packet(
     priority: str,
     payload: str,
     status: str = "queued",
+    origin_x: Optional[float] = None,
+    origin_y: Optional[float] = None,
+    origin_desc: Optional[str] = None,
 ) -> PacketModel:
     conn = get_conn()
     cur = conn.cursor()
     cur.execute(
         """
-        INSERT INTO packets (scenario_id, source_id, current_node_id, priority, payload, status, hops, latency_ms)
-        VALUES (?, ?, ?, ?, ?, ?, 0, 0)
+        INSERT INTO packets (scenario_id, source_id, current_node_id, priority, payload, status,
+                             hops, latency_ms, origin_x, origin_y, origin_desc)
+        VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)
         """,
-        (scenario_id, source_id, source_id, priority, payload, status),
+        (scenario_id, source_id, source_id, priority, payload, status,
+         origin_x, origin_y, origin_desc),
     )
     pkt_id = cur.lastrowid
     conn.commit()

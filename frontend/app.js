@@ -8,6 +8,31 @@ let addNodeMode = false;
 const canvas = document.getElementById("networkCanvas");
 const ctx = canvas.getContext("2d");
 
+// Map scale: must match METRES_PER_PX in backend/location.py
+const METRES_PER_PX = 5;
+const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+
+function pxToM(px) {
+  return Math.round((px * METRES_PER_PX) / 5) * 5;
+}
+
+// Compass direction of point (tx, ty) seen from (fx, fy). Canvas y grows downwards.
+function compassDir(fx, fy, tx, ty) {
+  const bearing = ((Math.atan2(tx - fx, fy - ty) * 180) / Math.PI + 360) % 360;
+  return COMPASS[Math.floor((bearing + 22.5) / 45) % 8];
+}
+
+// Live position of a node relative to the nearest tower (for the inspector).
+function relativeToNearestTower(node) {
+  const towers = simState.nodes.filter((n) => n.type === "tower" && n.id !== node.id);
+  if (!towers.length) return "No tower landmarks";
+  const t = towers.reduce((best, n) =>
+    Math.hypot(n.x - node.x, n.y - node.y) < Math.hypot(best.x - node.x, best.y - node.y) ? n : best
+  );
+  const d = pxToM(Math.hypot(t.x - node.x, t.y - node.y));
+  return `~${d} m ${compassDir(t.x, t.y, node.x, node.y)} of ${t.label}`;
+}
+
 async function init() {
   const scenarios = await fetch(`${API}/scenarios`).then((r) => r.json());
   const select = document.getElementById("scenarioSelect");
@@ -174,7 +199,11 @@ function renderAll() {
   updateInspector();
   updateMetrics();
   updateLogs();
-  drawCanvas();
+  const pulsing = drawCanvas();
+  if (pulsing && !pulseRunning) {
+    pulseRunning = true;
+    requestAnimationFrame(pulseLoop);
+  }
 }
 
 function updateSourceDropdown() {
@@ -207,7 +236,8 @@ function updateInspector() {
   box.innerHTML = `
     <strong>${node.label}</strong> (${node.type.toUpperCase()})<br/>
     Status: <b>${node.status.toUpperCase()}</b> | Battery: <b>${node.battery}%</b><br/>
-    Range: ${node.range_radius}px | Queue: <b>${node.queue_count}/${node.buffer_capacity}</b>
+    Range: ${pxToM(node.range_radius)} m | Queue: <b>${node.queue_count}/${node.buffer_capacity}</b><br/>
+    📍 ${relativeToNearestTower(node)}
   `;
   btn.disabled = false;
   btn.textContent = node.status === "active" ? "Simulate Node Failure (Kill)" : "Restore Node Online";
@@ -232,10 +262,77 @@ function updateLogs() {
       (l) => `
       <div class="log-item ${l.decision_type}">
         <div class="log-meta">[${l.timestamp || "LIVE"}] ${l.decision_type} • Packet #${l.packet_id}</div>
-        <div>${l.explanation}</div>
+        ${formatExplanation(l.explanation)}
       </div>`
     )
     .join("");
+}
+
+function formatExplanation(text) {
+  const marker = " Sender location: ";
+  const i = text.indexOf(marker);
+  if (i === -1) return `<div>${text}</div>`;
+  const loc = text.slice(i + marker.length).replace(/\.$/, "");
+  return `<div>${text.slice(0, i)}</div><div class="log-location">📍 Sender location: ${loc}</div>`;
+}
+
+// Pin + pulsing ring where each SOS was sent from. Delivered = rescuers know
+// where to go (red pulse); still in the network = grey dashed pin.
+function drawSosOrigins(now) {
+  const sos = simState.packets.filter(
+    (p) => p.priority === "SOS" && p.origin_x != null && p.status !== "dropped"
+  );
+  for (const p of sos) {
+    const delivered = p.status === "delivered";
+    if (delivered) {
+      const phase = (now % 1600) / 1600; // 0..1
+      ctx.beginPath();
+      ctx.arc(p.origin_x, p.origin_y, 10 + phase * 26, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(239, 68, 68, ${1 - phase})`;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(p.origin_x, p.origin_y, 5, 0, Math.PI * 2);
+    ctx.fillStyle = delivered ? "#ef4444" : "rgba(148, 163, 184, 0.8)";
+    ctx.fill();
+    ctx.fillStyle = delivered ? "#fca5a5" : "#94a3b8";
+    ctx.font = "bold 10px sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText(`SOS #${p.id}`, p.origin_x + 8, p.origin_y - 8);
+  }
+  return sos.some((p) => p.status === "delivered");
+}
+
+function drawScaleBar() {
+  const metres = 100;
+  const px = metres / METRES_PER_PX;
+  const x = 16;
+  const y = canvas.height - 18;
+  ctx.strokeStyle = "#94a3b8";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(x, y - 5);
+  ctx.lineTo(x, y);
+  ctx.lineTo(x + px, y);
+  ctx.lineTo(x + px, y - 5);
+  ctx.stroke();
+  ctx.fillStyle = "#94a3b8";
+  ctx.font = "11px sans-serif";
+  ctx.textAlign = "left";
+  ctx.fillText(`${metres} m`, x + px + 6, y);
+}
+
+// Keep redrawing while a delivered-SOS pulse is on screen.
+let pulseRunning = false;
+function pulseLoop() {
+  if (!simState) {
+    pulseRunning = false;
+    return;
+  }
+  const active = drawCanvas();
+  if (active) requestAnimationFrame(pulseLoop);
+  else pulseRunning = false;
 }
 
 function drawCanvas() {
@@ -270,7 +367,9 @@ function drawCanvas() {
     const midY = (a.y + b.y) / 2;
     ctx.fillStyle = "#94a3b8";
     ctx.font = "11px sans-serif";
-    ctx.fillText(`${link.latency_ms}ms`, midX + 4, midY - 4);
+    const dist = link.distance_m != null ? `${link.distance_m} m · ` : "";
+    ctx.textAlign = "left";
+    ctx.fillText(`${dist}${link.latency_ms}ms`, midX + 4, midY - 4);
   }
 
   // 3. Draw nodes
@@ -337,6 +436,11 @@ function drawCanvas() {
       ctx.fillText(n.queue_count, n.x + 14, n.y - 10);
     }
   }
+
+  // 4. SOS origin pins (drawn on top) and map scale
+  const pulsing = drawSosOrigins(performance.now());
+  drawScaleBar();
+  return pulsing;
 }
 
 function showToast(msg) {
