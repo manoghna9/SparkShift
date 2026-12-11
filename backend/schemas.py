@@ -44,6 +44,8 @@ class NodeUpdateRequest(BaseModel):
 class PacketCreateRequest(BaseModel):
     scenario_id: int
     source_id: int
+    target_id: Optional[int] = None  # None = any active tower (uplink) or broadcast
+    broadcast: bool = False
     priority: PacketPriority = "SOS"
     payload: str = Field(min_length=1, max_length=256)
 
@@ -52,6 +54,7 @@ class PacketModel(BaseModel):
     id: int
     scenario_id: int
     source_id: int
+    target_id: Optional[int] = None
     current_node_id: int
     priority: PacketPriority
     payload: str
