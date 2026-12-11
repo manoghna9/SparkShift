@@ -163,9 +163,56 @@ def send_packet(req: PacketCreateRequest):
         ),
     }
 
+    # Mode A: Broadcast to all citizen phones in the scenario
+    if req.broadcast:
+        all_nodes = db.get_nodes(req.scenario_id)
+        target_phones = [n for n in all_nodes if n.type == "phone" and n.id != source.id]
+        if not target_phones:
+            raise HTTPException(status_code=400, detail="No recipient phones available in scenario.")
+
+        for idx, phone in enumerate(target_phones):
+            if current_queue + idx >= source.buffer_capacity:
+                pkt = db.insert_packet(
+                    req.scenario_id,
+                    req.source_id,
+                    req.priority,
+                    req.payload,
+                    status="dropped",
+                    target_id=phone.id,
+                    **origin,
+                )
+                drop_log = RoutingLogModel(
+                    packet_id=pkt.id,
+                    decision_type="DROPPED",
+                    explanation=f"Congestion drop: '{source.label}' buffer full during broadcast to '{phone.label}'.",
+                )
+                db.persist_simulation_step(req.scenario_id, [], [], [drop_log])
+            else:
+                db.insert_packet(
+                    req.scenario_id,
+                    req.source_id,
+                    req.priority,
+                    req.payload,
+                    status="queued",
+                    target_id=phone.id,
+                    **origin,
+                )
+        return _run_and_persist_step(req.scenario_id)
+
+    # Mode B: Targeted downlink to a specific node OR standard uplink to any active tower
+    if req.target_id is not None:
+        target = db.get_node_by_id(req.target_id)
+        if not target or target.scenario_id != req.scenario_id or target.id == source.id:
+            raise HTTPException(status_code=400, detail="Invalid destination node selected.")
+
     if current_queue >= source.buffer_capacity:
         pkt = db.insert_packet(
-            req.scenario_id, req.source_id, req.priority, req.payload, status="dropped",
+            req.scenario_id,
+            req.source_id,
+            req.priority,
+            req.payload,
+            status="dropped",
+            target_id=req.target_id,
             **origin,
         )
         drop_log = RoutingLogModel(
@@ -180,7 +227,13 @@ def send_packet(req: PacketCreateRequest):
         return _build_state_response(req.scenario_id)
 
     db.insert_packet(
-        req.scenario_id, req.source_id, req.priority, req.payload, status="queued", **origin
+        req.scenario_id,
+        req.source_id,
+        req.priority,
+        req.payload,
+        status="queued",
+        target_id=req.target_id,
+        **origin,
     )
     return _run_and_persist_step(req.scenario_id)
 

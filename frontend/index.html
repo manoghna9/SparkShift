@@ -23,14 +23,17 @@
     <!-- Left Panel: Controls & Message Dispatch -->
     <aside class="panel left-panel">
       <section class="card">
-        <h2>1. Dispatch Emergency Packet</h2>
-        <label>Origin Node</label>
+        <h2>1. Dispatch Message / Alert</h2>
+        <label>Origin Node (Phone, Van, or Tower)</label>
         <select id="sourceNodeSelect"></select>
+
+        <label>Destination / Routing Mode</label>
+        <select id="targetNodeSelect"></select>
 
         <label>Priority Level</label>
         <select id="prioritySelect">
           <option value="SOS">SOS (Critical - Preempts Queue)</option>
-          <option value="INFO">INFO (Routine Status Check-in)</option>
+          <option value="INFO">INFO (Routine Advisory / Check-in)</option>
         </select>
 
         <label>Message Payload</label>

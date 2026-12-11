@@ -44,6 +44,7 @@ def init_db() -> None:
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             scenario_id INTEGER NOT NULL,
             source_id INTEGER NOT NULL,
+            target_id INTEGER,
             current_node_id INTEGER NOT NULL,
             priority TEXT NOT NULL,
             payload TEXT NOT NULL,
@@ -64,10 +65,15 @@ def init_db() -> None:
         );
         """
     )
-    # Migration: databases created before the relative-location feature
-    # lack the origin columns. Add them in place so existing sim.db files work.
+    # Migrations: databases created before newer features lack some packet
+    # columns. Add them in place so existing sim.db files keep working.
     packet_cols = {r["name"] for r in cur.execute("PRAGMA table_info(packets)").fetchall()}
-    for col, col_type in (("origin_x", "REAL"), ("origin_y", "REAL"), ("origin_desc", "TEXT")):
+    for col, col_type in (
+        ("origin_x", "REAL"),
+        ("origin_y", "REAL"),
+        ("origin_desc", "TEXT"),
+        ("target_id", "INTEGER"),
+    ):
         if col not in packet_cols:
             cur.execute(f"ALTER TABLE packets ADD COLUMN {col} {col_type}")
     conn.commit()
@@ -262,6 +268,7 @@ def insert_packet(
     priority: str,
     payload: str,
     status: str = "queued",
+    target_id: Optional[int] = None,
     origin_x: Optional[float] = None,
     origin_y: Optional[float] = None,
     origin_desc: Optional[str] = None,
@@ -270,11 +277,11 @@ def insert_packet(
     cur = conn.cursor()
     cur.execute(
         """
-        INSERT INTO packets (scenario_id, source_id, current_node_id, priority, payload, status,
-                             hops, latency_ms, origin_x, origin_y, origin_desc)
-        VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)
+        INSERT INTO packets (scenario_id, source_id, target_id, current_node_id, priority, payload,
+                             status, hops, latency_ms, origin_x, origin_y, origin_desc)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)
         """,
-        (scenario_id, source_id, source_id, priority, payload, status,
+        (scenario_id, source_id, target_id, source_id, priority, payload, status,
          origin_x, origin_y, origin_desc),
     )
     pkt_id = cur.lastrowid

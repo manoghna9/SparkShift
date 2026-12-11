@@ -177,4 +177,55 @@ def test_old_database_is_migrated():
     conn.close()
     db.init_db()
     cols = {r[1] for r in sqlite3.connect("./test_sim.db").execute("PRAGMA table_info(packets)")}
-    assert {"origin_x", "origin_y", "origin_desc"} <= cols
+    assert {"origin_x", "origin_y", "origin_desc", "target_id"} <= cols
+
+
+# ---------------------------------------------------------------------------
+# Reverse messaging: downlink (tower -> phone) and broadcast
+# ---------------------------------------------------------------------------
+def _scenario2_nodes():
+    state = client.get("/api/scenarios/2").json()
+    return {n["label"]: n for n in state["nodes"]}
+
+
+def test_downlink_reaches_isolated_phone_via_rescue_van():
+    """Central sends 'help is coming' to a phone cut off by the flood: van carries it back."""
+    n = _scenario2_nodes()
+    east, phone_1, van = n["East Tower (Live)"], n["Flooded Phone 1"], n["Rescue Van (Drag Me)"]
+
+    res = client.post("/api/packets/send", json={
+        "scenario_id": 2, "source_id": east["id"], "target_id": phone_1["id"],
+        "priority": "INFO", "payload": "Help is coming"}).json()
+    pkt = res["packets"][0]
+    assert pkt["status"] == "queued" and pkt["current_node_id"] == east["id"]
+
+    client.patch(f"/api/nodes/{van['id']}", json={"x": 560, "y": 245})  # van at tower: loads it
+    res = client.patch(f"/api/nodes/{van['id']}", json={"x": 200, "y": 250}).json()  # van at phone
+    pkt = res["packets"][0]
+    assert pkt["status"] == "delivered"
+    assert pkt["current_node_id"] == phone_1["id"]
+    assert "Flooded Phone 1" in res["logs"][0]["explanation"]
+
+
+def test_broadcast_creates_one_packet_per_phone():
+    n = _scenario2_nodes()
+    east = n["East Tower (Live)"]
+    phones = {v["id"] for v in n.values() if v["type"] == "phone"}
+
+    res = client.post("/api/packets/send", json={
+        "scenario_id": 2, "source_id": east["id"], "broadcast": True,
+        "priority": "INFO", "payload": "Evacuate to Shelter B"}).json()
+    assert {p["target_id"] for p in res["packets"]} == phones
+    assert all(p["origin_desc"] for p in res["packets"])
+
+
+def test_invalid_downlink_target_rejected():
+    """Boundary: sending to yourself or to a node in another scenario returns 400."""
+    n = _scenario2_nodes()
+    phone_1 = n["Flooded Phone 1"]
+    other = client.get("/api/scenarios/1").json()["nodes"][0]
+    for bad in (phone_1["id"], other["id"]):
+        res = client.post("/api/packets/send", json={
+            "scenario_id": 2, "source_id": phone_1["id"], "target_id": bad,
+            "priority": "SOS", "payload": "x"})
+        assert res.status_code == 400
