@@ -58,6 +58,7 @@ async function loadState() {
 
 async function sendPacket() {
   const sourceId = Number(document.getElementById("sourceNodeSelect").value);
+  const targetVal = document.getElementById("targetNodeSelect").value;
   const priority = document.getElementById("prioritySelect").value;
   const payload = document.getElementById("payloadInput").value.trim();
 
@@ -66,12 +67,18 @@ async function sendPacket() {
     return;
   }
 
+  const broadcast = targetVal === "BROADCAST";
+  const target_id =
+    targetVal === "ANY_TOWER" || broadcast ? null : Number(targetVal);
+
   const res = await fetch(`${API}/packets/send`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       scenario_id: currentScenarioId,
       source_id: sourceId,
+      target_id,
+      broadcast,
       priority,
       payload,
     }),
@@ -170,26 +177,55 @@ function getMousePos(evt) {
 
 function renderAll() {
   if (!simState) return;
-  updateSourceDropdown();
+  updateNodeDropdowns();
   updateInspector();
   updateMetrics();
   updateLogs();
   drawCanvas();
 }
 
-function updateSourceDropdown() {
-  const sel = document.getElementById("sourceNodeSelect");
-  const prev = sel.value;
-  sel.innerHTML = simState.nodes
-    .filter((n) => n.type !== "tower")
+function updateNodeDropdowns() {
+  const srcSel = document.getElementById("sourceNodeSelect");
+  const tgtSel = document.getElementById("targetNodeSelect");
+  const prevSrc = srcSel.value;
+  const prevTgt = tgtSel.value;
+
+  // Allow Towers, Phones, and Vans as message origins
+  srcSel.innerHTML = simState.nodes
     .map(
       (n) =>
-        `<option value="${n.id}">${n.label} (${n.status.toUpperCase()} | ${n.battery}%)</option>`
+        `<option value="${n.id}">[${n.type.toUpperCase()}] ${n.label} (${n.status.toUpperCase()} | ${n.battery}%)</option>`
     )
     .join("");
-  if (prev && [...sel.options].some((o) => o.value === prev)) {
-    sel.value = prev;
+  if (prevSrc && [...srcSel.options].some((o) => o.value === prevSrc)) {
+    srcSel.value = prevSrc;
   }
+
+  // Destination modes: Uplink to Tower, Broadcast to All Phones, or Specific Phone
+  const phoneOptions = simState.nodes
+    .filter((n) => n.type === "phone")
+    .map((n) => `<option value="${n.id}">Target Phone: ${n.label}</option>`)
+    .join("");
+
+  tgtSel.innerHTML = `
+    <option value="ANY_TOWER">Uplink: Any Active Tower</option>
+    <option value="BROADCAST">Downlink Broadcast: All Phones</option>
+    ${phoneOptions}
+  `;
+
+  if (prevTgt && [...tgtSel.options].some((o) => o.value === prevTgt)) {
+    tgtSel.value = prevTgt;
+  }
+
+  // Auto-switch default target when user selects a Tower as Origin
+  srcSel.onchange = () => {
+    const selectedNode = simState.nodes.find((n) => n.id === Number(srcSel.value));
+    if (selectedNode && selectedNode.type === "tower" && tgtSel.value === "ANY_TOWER") {
+      tgtSel.value = "BROADCAST";
+      document.getElementById("payloadInput").value =
+        "ALERT: Relief boat arriving at North Pier in 15 mins";
+    }
+  };
 }
 
 function updateInspector() {
