@@ -44,6 +44,7 @@ def init_db() -> None:
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             scenario_id INTEGER NOT NULL,
             source_id INTEGER NOT NULL,
+            target_id INTEGER,
             current_node_id INTEGER NOT NULL,
             priority TEXT NOT NULL,
             payload TEXT NOT NULL,
@@ -64,6 +65,11 @@ def init_db() -> None:
         );
         """
     )
+    # Auto-migrate existing sim.db if target_id column is missing
+    cols = [row["name"] for row in cur.execute("PRAGMA table_info(packets)").fetchall()]
+    if "target_id" not in cols:
+        cur.execute("ALTER TABLE packets ADD COLUMN target_id INTEGER;")
+
     conn.commit()
     conn.close()
 
@@ -256,15 +262,16 @@ def insert_packet(
     priority: str,
     payload: str,
     status: str = "queued",
+    target_id: Optional[int] = None,
 ) -> PacketModel:
     conn = get_conn()
     cur = conn.cursor()
     cur.execute(
         """
-        INSERT INTO packets (scenario_id, source_id, current_node_id, priority, payload, status, hops, latency_ms)
-        VALUES (?, ?, ?, ?, ?, ?, 0, 0)
+        INSERT INTO packets (scenario_id, source_id, target_id, current_node_id, priority, payload, status, hops, latency_ms)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0)
         """,
-        (scenario_id, source_id, source_id, priority, payload, status),
+        (scenario_id, source_id, target_id, source_id, priority, payload, status),
     )
     pkt_id = cur.lastrowid
     conn.commit()
